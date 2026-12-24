@@ -1,25 +1,66 @@
 #!/usr/bin/env python3
-"""Send a Wake-on-LAN magic packet to a machine by name: wake tau-ceti"""
+"""Send a Wake-on-LAN magic packet to a machine by name: wake tau-ceti
+
+On the home LAN the packet is broadcast directly. Off the LAN (e.g. remote
+over Tailscale) broadcasts don't route, so it relays through antares, which
+sits on the LAN, via ssh + perl. Force relay with --relay.
+"""
+import ipaddress
 import socket
+import shlex
+import subprocess
 import sys
 
 HOSTS = {
     "tau-ceti": "30:56:0f:24:b5:86",  # enp10s0 (wired)
 }
 ALIASES = {"tau": "tau-ceti", "tauceti": "tau-ceti"}
-BROADCASTS = ["192.168.7.255", "255.255.255.255"]  # LAN is 192.168.4.0/22
+LAN = ipaddress.ip_network("192.168.4.0/22")
+BROADCASTS = ["192.168.7.255", "255.255.255.255"]
+RELAY = "root@antares"
 
-name = sys.argv[1] if len(sys.argv) > 1 else "tau-ceti"
+args = [a for a in sys.argv[1:] if a != "--relay"]
+force_relay = "--relay" in sys.argv[1:]
+name = args[0] if args else "tau-ceti"
 name = ALIASES.get(name, name)
 mac = HOSTS.get(name, name)
 raw = bytes.fromhex(mac.replace(":", "").replace("-", ""))
 if len(raw) != 6:
     sys.exit(f"unknown host or bad MAC: {name} (known: {', '.join(HOSTS)})")
 
-packet = b"\xff" * 6 + raw * 16
-with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-    s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
-    for addr in BROADCASTS:
-        for port in (9, 7):
-            s.sendto(packet, (addr, port))
-print(f"sent magic packet to {name} ({mac})")
+
+def on_lan():
+    try:
+        out = subprocess.run(["ip", "-4", "-o", "addr"], capture_output=True, text=True).stdout
+    except OSError:
+        return False
+    for line in out.splitlines():
+        parts = line.split()
+        if "inet" in parts:
+            addr = parts[parts.index("inet") + 1].split("/")[0]
+            if ipaddress.ip_address(addr) in LAN:
+                return True
+    return False
+
+
+if not force_relay and on_lan():
+    packet = b"\xff" * 6 + raw * 16
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        for addr in BROADCASTS:
+            for port in (9, 7):
+                s.sendto(packet, (addr, port))
+    print(f"sent magic packet to {name} ({mac})")
+else:
+    hexmac = raw.hex()
+    perl = (
+        "use Socket; socket(S,PF_INET,SOCK_DGRAM,0) or die $!; "
+        "setsockopt(S,SOL_SOCKET,SO_BROADCAST,1) or die $!; "
+        f"my $p=(chr(255) x 6).(pack('H12','{hexmac}') x 16); "
+        "for my $a (" + ",".join(f"'{b}'" for b in BROADCASTS) + ") { for my $port (9,7) { "
+        "send(S,$p,0,sockaddr_in($port,inet_aton($a))) or die $! } }"
+    )
+    r = subprocess.run(["ssh", "-o", "ConnectTimeout=10", RELAY, "perl -e " + shlex.quote(perl)])
+    if r.returncode:
+        sys.exit(f"relay via {RELAY} failed (exit {r.returncode})")
+    print(f"sent magic packet to {name} ({mac}) via {RELAY}")

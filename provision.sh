@@ -5,6 +5,7 @@ dotfiles=(
 	'.zshrc'
 	'.tmux.conf'
 	'.vimrc'
+	'.emacs.d/init.el'
 )
 
 # Files that live under ~/.config/<path> instead of directly in $HOME.
@@ -70,12 +71,31 @@ plasmoid_dotfiles=(
 	'org.kde.plasma.advanced-weather-widget'
 )
 
+# Individual KDE settings, for config files that also hold per-machine
+# settings (e.g. kcminputrc has device-specific touchpad/mouse config), so
+# the whole file shouldn't be symlinked. Written with kwriteconfig6.
+# Format: "file:group:key:value".
+kde_settings=(
+	'kcminputrc:Keyboard:RepeatRate:60'
+	# Keep clipboard contents after the source app quits, so Spectacle
+	# screenshots can still be pasted after it closes on copy.
+	'klipperrc:General:NoEmptyClipboard:true'
+)
+
+# Firefox profile files. Source lives under firefox/<name>, symlinked into the
+# default profile dir (chrome/ as a whole directory).
+firefox_dotfiles=(
+	'user.js'
+	'chrome'
+)
+
 # Personal scripts. Source lives under bin/<name>, symlinked to
 # $HOME/.local/bin/<name>.
 local_bin_dotfiles=(
 	'tray-hide-new'
 	'wow-sync'
 	'wake'
+	'kick'
 	'tts'
 	'claude-speak'
 )
@@ -148,8 +168,14 @@ pacman_gui_packages=(
 	'steam'
 	'docker'
 	'docker-compose'
-	'prusa-slicer'
+	'flatpak'
 	'papirus-icon-theme'
+	'proton-vpn-gtk-app'
+)
+
+# GUI apps installed system-wide from Flathub
+flatpak_packages=(
+	'com.orcaslicer.OrcaSlicer'
 )
 
 dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -157,6 +183,7 @@ dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # Symlink dotfiles, backing up anything real that's already there
 for dotfile in "${dotfiles[@]}"; do
 	target="$HOME/$dotfile"
+	mkdir -p "$(dirname "$target")"
 	if [ -L "$target" ]; then
 		rm "$target"
 	elif [ -e "$target" ]; then
@@ -235,6 +262,32 @@ for plasmoid_dotfile in "${plasmoid_dotfiles[@]}"; do
 	ln -s "$dir/plasmoids/$plasmoid_dotfile" "$target"
 done
 
+for kde_setting in "${kde_settings[@]}"; do
+	IFS=: read -r file group key value <<<"$kde_setting"
+	kwriteconfig6 --file "$file" --group "$group" --key "$key" "$value"
+done
+
+# Firefox profile customizations. The profile dir name is random per machine,
+# so find the one this install actually uses (Default= under [Install...] in
+# profiles.ini). Firefox must have been launched once to create it.
+firefox_root="$HOME/.config/mozilla/firefox"
+[ -f "$firefox_root/profiles.ini" ] || firefox_root="$HOME/.mozilla/firefox"
+firefox_profile=$(awk -F= '/^\[Install/{i=1;next} /^\[/{i=0} i&&$1=="Default"{print $2;exit}' "$firefox_root/profiles.ini" 2>/dev/null || true)
+if [ -n "$firefox_profile" ] && [ -d "$firefox_root/$firefox_profile" ]; then
+	for firefox_dotfile in "${firefox_dotfiles[@]}"; do
+		target="$firefox_root/$firefox_profile/$firefox_dotfile"
+		if [ -L "$target" ]; then
+			rm "$target"
+		elif [ -e "$target" ]; then
+			mv "$target" "$target.bak"
+			echo "Backed up existing $target to $target.bak"
+		fi
+		ln -s "$dir/firefox/$firefox_dotfile" "$target"
+	done
+else
+	echo "No Firefox profile found; launch Firefox once and re-run to link its customizations."
+fi
+
 for local_bin_dotfile in "${local_bin_dotfiles[@]}"; do
 	target="$HOME/.local/bin/$local_bin_dotfile"
 	mkdir -p "$(dirname "$target")"
@@ -261,6 +314,10 @@ done
 
 # Install base + GUI packages from official repos
 sudo pacman -Syu --needed --noconfirm "${pacman_packages[@]}" "${pacman_gui_packages[@]}"
+
+# Install Flatpak apps
+sudo flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+sudo flatpak install -y --noninteractive flathub "${flatpak_packages[@]}"
 
 # Let the current user run docker without sudo
 sudo usermod -aG docker "$USER"

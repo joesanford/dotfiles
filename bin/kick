@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Watch a Kick stream in mpv (GPU video decode) instead of Kick's heavy web player.
+#   kick <channel> [quality]     e.g. kick xqc   /   kick xqc 720p60
+#   kick -c <channel>            also open chat (Kick's popout page in Firefox)
+# Checks the channel is live, then launches in the background and returns.
+# Player log: ~/.cache/kick.log
+set -euo pipefail
+
+chat=0
+if [[ ${1:-} == -c ]]; then chat=1; shift; fi
+ch=${1:?usage: kick [-c] <channel> [quality]}
+ch=${ch##*kick.com/}; ch=${ch%%/*}
+quality=${2:-best}
+url="https://kick.com/$ch"
+
+if ! streamlink --stream-url "$url" "$quality" >/dev/null 2>&1; then
+  echo "kick: $ch isn't live (or no '$quality' stream). Qualities:" >&2
+  streamlink "$url" 2>&1 | tail -1 >&2
+  exit 1
+fi
+
+log=${XDG_CACHE_HOME:-$HOME/.cache}/kick.log
+setsid -f streamlink --title "kick: $ch" \
+  --player mpv --player-args '--profile=fast --hwdec=auto-safe --cache=yes' \
+  "$url" "$quality" >"$log" 2>&1 </dev/null
+
+if (( chat )); then
+  setsid -f firefox --new-window "https://kick.com/popout/$ch/chat" >/dev/null 2>&1 </dev/null
+fi
+msg="kick: playing $ch ($quality)"
+(( chat )) && msg+=" + chat"
+echo "$msg"
