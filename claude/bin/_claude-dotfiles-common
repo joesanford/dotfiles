@@ -1,0 +1,19 @@
+CLAUDE_DOTFILES_CONFIG="${CLAUDE_DOTFILES_CONFIG:-$HOME/.config/claude-dotfiles/config}"
+
+PROFILE_DIR=""
+REPOS=()
+HOSTS=()
+INTERVAL=3600
+PACKAGES_CMD=""
+
+[ -f "$CLAUDE_DOTFILES_CONFIG" ] && . "$CLAUDE_DOTFILES_CONFIG"
+
+if [ -z "$PACKAGES_CMD" ]; then
+  if command -v pacman >/dev/null; then PACKAGES_CMD="pacman -Qqe"
+  elif command -v brew >/dev/null; then PACKAGES_CMD="brew leaves"
+  elif command -v apt-mark >/dev/null; then PACKAGES_CMD="apt-mark showmanual"
+  elif command -v dnf >/dev/null; then PACKAGES_CMD="dnf repoquery --userinstalled --qf %{name}"
+  fi
+fi
+
+short_host() { echo "${1%%.*}"; }

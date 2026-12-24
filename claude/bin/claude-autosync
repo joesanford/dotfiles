@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+# Claude Code hook. start: pull REPOS here. hourly: after INTERVAL, pull here and on online HOSTS.
+set -uo pipefail
+. "$(dirname "$(readlink -f "$0")")/_claude-dotfiles-common"
+
+mode="${1:-start}"
+state="${XDG_CACHE_HOME:-$HOME/.cache}/claude-autosync"
+mkdir -p "$state"
+
+session=$(jq -r '.session_id // "none"' 2>/dev/null || echo none)
+stamp="$state/$session"
+event=$([ "$mode" = start ] && echo SessionStart || echo UserPromptSubmit)
+
+if [ "$mode" = hourly ]; then
+  last=$(cat "$stamp" 2>/dev/null || echo 0)
+  [ $(( $(date +%s) - last )) -lt "$INTERVAL" ] && exit 0
+fi
+date +%s > "$stamp"
+find "$state" -type f -mtime +7 -delete 2>/dev/null
+
+[ ${#REPOS[@]} -eq 0 ] && exit 0
+
+pull_script='
+for r in '"${REPOS[*]}"'; do
+  cd ~/"$r" 2>/dev/null || { echo "$r: not cloned"; continue; }
+  git rev-parse -q --verify "@{u}" >/dev/null 2>&1 || continue
+  before=$(git rev-parse HEAD)
+  if ! out=$(timeout 20 git pull --ff-only -q 2>&1); then
+    echo "$r: pull failed: $(echo "$out" | head -2 | tr "\n" " ")"; continue
+  fi
+  after=$(git rev-parse HEAD)
+  [ "$before" != "$after" ] && echo "$r: updated $(git rev-list --count "$before..$after") commit(s): $(git log --format=%s "$before..$after" | head -3 | paste -sd ";" -)"
+  ahead=$(git rev-list --count "@{u}..HEAD" 2>/dev/null || echo 0)
+  [ "$ahead" -gt 0 ] && echo "$r: $ahead commit(s) not pushed"
+done
+'
+
+me=$(short_host "$(hostname)")
+lines=()
+while IFS= read -r l; do [ -n "$l" ] && lines+=("$me $l"); done < <(bash -c "$pull_script")
+
+if [ "$mode" = hourly ] && [ ${#HOSTS[@]} -gt 0 ]; then
+  tmp=$(mktemp -d)
+  for h in "${HOSTS[@]}"; do
+    [ "$(short_host "$h")" = "$me" ] && continue
+    ( ssh -o BatchMode=yes -o ConnectTimeout=3 "$h" "$pull_script" > "$tmp/$h" 2>/dev/null \
+        || echo "__offline__" > "$tmp/$h" ) &
+  done
+  wait
+  for f in "$tmp"/*; do
+    [ -e "$f" ] || continue
+    grep -qx "__offline__" "$f" && continue
+    h=$(short_host "$(basename "$f")")
+    while IFS= read -r l; do [ -n "$l" ] && lines+=("$h $l"); done < "$f"
+  done
+  rm -rf "$tmp"
+fi
+
+[ ${#lines[@]} -eq 0 ] && exit 0
+msg="repo sync: $(printf '%s; ' "${lines[@]}")"
+msg="${msg%; }"
+jq -n --arg m "$msg" --arg e "$event" '{
+  systemMessage: $m,
+  hookSpecificOutput: {
+    hookEventName: $e,
+    additionalContext: ($m + ". Updated machines may need app restarts. If a pull failed, tell the user why.")
+  }
+}'

@@ -1,0 +1,254 @@
+#!/usr/bin/env python3
+"""Same KDE top bar on every screen, from one template in dotfiles.
+
+  kde-topbars capture   save this machine's primary top bar as kde/topbar.ini
+  kde-topbars apply     rebuild every top bar from kde/topbar.ini
+  kde-topbars show      list the panels Plasma has now
+
+The primary screen (Plasma's screen 0) gets the full bar; the others get it
+without PRIMARY_ONLY widgets (weather: one instance is plenty, each one runs
+its own fetch processes). Bars are made for every screen Plasma knows (every
+screen with a desktop), plugged in or not. Other panels (the bottom dock) are
+left alone. Each machine keeps its own hidden tray icons (merged in).
+
+apply edits the config files with plasmashell stopped, then restarts it;
+Plasma's scripting API can't put a panel on a given screen and crashes on
+panels of unplugged screens (Plasma 6.8). Backups: ~/.local/state/kde-topbars/.
+Plug in a screen Plasma has never seen: run apply again.
+"""
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+CFG = os.path.expanduser("~/.config")
+APPLETSRC = os.path.join(CFG, "plasma-org.kde.plasma.desktop-appletsrc")
+SHELLRC = os.path.join(CFG, "plasmashellrc")
+TEMPLATE = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "kde", "topbar.ini")
+BACKUPS = os.path.expanduser("~/.local/state/kde-topbars")
+
+PRIMARY_ONLY = {"org.kde.plasma.advanced-weather-widget"}
+# Runtime state, not layout.
+DROP_KEYS = re.compile(r"^(ItemGeometries.*|notificationSentKeys|panelWidgets|lastScreen|activityId|popupHeight|popupWidth|DialogHeight|DialogWidth)=")
+DROP_GROUPS = {"ConfigDialog"}
+# Tray lists merged with what this machine already had, so local apps stay hidden.
+TRAY_MERGE = ("hiddenItems", "extraItems", "knownItems", "disabledStatusNotifiers")
+
+
+# ---- ini as an ordered list of (path tuple, [lines]) ---------------------------------
+def parse(path):
+    secs, cur = [], None
+    with open(path, encoding="utf-8") as f:
+        for line in f.read().splitlines():
+            if line.startswith("["):
+                cur = (tuple(re.findall(r"\[([^\]]*)\]", line)), [])
+                secs.append(cur)
+            elif line.strip() and cur is not None:
+                cur[1].append(line)
+    return secs
+
+
+def dump(secs):
+    out = []
+    for path, lines in secs:
+        out.append("".join(f"[{p}]" for p in path))
+        out.extend(lines)
+        out.append("")
+    return "\n".join(out)
+
+
+def kv(lines):
+    return dict(l.split("=", 1) for l in lines if "=" in l)
+
+
+def panels(secs):
+    """{id: {location, screen}} for every panel containment."""
+    out = {}
+    for path, lines in secs:
+        if len(path) == 2 and path[0] == "Containments":
+            d = kv(lines)
+            if d.get("plugin") == "org.kde.panel":
+                out[path[1]] = {"location": d.get("location"), "screen": d.get("lastScreen")}
+    return out
+
+
+def top_panels(secs):
+    return [i for i, p in panels(secs).items() if p["location"] == "3"]
+
+
+def under(path, cid):
+    return len(path) >= 2 and path[0] == "Containments" and path[1] == cid
+
+
+def known_screens(secs):
+    s = {0}
+    for path, lines in secs:
+        if len(path) == 2 and path[0] == "Containments":
+            d = kv(lines)
+            if d.get("plugin") != "org.kde.panel" and d.get("lastScreen", "-1").lstrip("-").isdigit():
+                n = int(d["lastScreen"])
+                if n >= 0:
+                    s.add(n)
+    return sorted(s)
+
+
+# ---- capture -------------------------------------------------------------------------
+def capture(src_applets=APPLETSRC, src_shell=SHELLRC, out=TEMPLATE):
+    secs = parse(src_applets)
+    tops = [i for i in top_panels(secs) if panels(secs)[i]["screen"] == "0"]
+    if not tops:
+        sys.exit("no top panel on screen 0 to capture")
+    cid = tops[0]
+    ids = {cid: "P"}
+    n = 0
+    tpl = []
+    for path, lines in secs:
+        if not under(path, cid) or any(g in DROP_GROUPS for g in path):
+            continue
+        p = list(path)
+        for i in range(3, len(p), 2):  # every [Applets][<id>]
+            if p[i - 1] == "Applets" and p[i] not in ids:
+                n += 1
+                ids[p[i]] = f"A{n}"
+        p = [("{%s}" % ids[x]) if (i and path[i - 1] in ("Containments", "Applets") and x in ids) else x
+             for i, x in enumerate(p)]
+        keep = []
+        for l in lines:
+            if DROP_KEYS.match(l):
+                continue
+            if l.startswith("AppletOrder="):
+                l = "AppletOrder=" + ";".join("{%s}" % ids.get(a, a) for a in l[12:].split(";") if a)
+            keep.append(l)
+        tpl.append((tuple(p), keep))
+    # panel view settings (height, floating ...) from plasmashellrc
+    for path, lines in parse(src_shell):
+        if len(path) >= 2 and path[0] == "PlasmaViews" and path[1] == f"Panel {cid}":
+            tpl.append((("PlasmaViews", "Panel {P}") + path[2:], lines))
+    src = os.uname().nodename if src_applets == APPLETSRC else src_applets
+    head = (f"# kde-topbars template, captured from {src} {time.strftime('%Y-%m-%d')}.\n"
+            "# Regenerate with `kde-topbars capture`; apply with `kde-topbars apply`.\n\n")
+    with open(out, "w", encoding="utf-8") as f:
+        f.write(head + dump(tpl))
+    plugins = [kv(l).get("plugin") for p, l in tpl if len(p) == 4 and p[2] == "Applets"]
+    print(f"captured panel {cid} -> {os.path.normpath(out)}: {', '.join(x.split('.')[-1] for x in plugins)}")
+
+
+# ---- apply ---------------------------------------------------------------------------
+def load_template():
+    tpl = parse(TEMPLATE)
+    applets = {p[3]: kv(l).get("plugin") for p, l in tpl if len(p) == 4 and p[0] == "Containments" and p[2] == "Applets"}
+    return tpl, applets
+
+
+def build_bar(tpl, applets, new_id, screen, merged_tray):
+    drop = {ph for ph, plug in applets.items() if screen != 0 and plug in PRIMARY_ONLY}
+    phs = {"{P}": str(new_id())}
+    for ph in applets:
+        phs[ph] = str(new_id())
+    sub = lambda s: re.sub(r"\{[PA]\d*\}", lambda m: phs.get(m[0], m[0]), s)
+    bar, views = [], []
+    for path, lines in tpl:
+        if path[0] == "PlasmaViews":
+            views.append((tuple(sub(x) for x in path), list(lines)))
+            continue
+        if len(path) >= 4 and path[2] == "Applets" and path[3] in drop:
+            continue
+        lines = list(lines)
+        if len(path) == 2:
+            lines.append(f"lastScreen={screen}")
+        out = []
+        for l in lines:
+            if l.startswith("AppletOrder="):
+                l = "AppletOrder=" + ";".join(a for a in l[12:].split(";") if a not in drop)
+            key = l.split("=", 1)[0]
+            if key in TRAY_MERGE and len(path) == 5 and path[4] == "General" and merged_tray.get(key):
+                have = l.split("=", 1)[1].split(",")
+                l = key + "=" + ",".join(have + [x for x in merged_tray[key] if x and x not in have])
+            out.append(sub(l))
+        bar.append((tuple(sub(x) for x in path), out))
+    return bar, views
+
+
+def materialize(path):
+    """A symlinked file (old shared setup) becomes this machine's own copy."""
+    if os.path.islink(path):
+        real = os.path.realpath(path)
+        os.unlink(path)
+        shutil.copy2(real, path)
+        print(f"{path}: was a symlink to {real}; now a local file")
+
+
+def apply():
+    tpl, applets = load_template()
+    secs = parse(APPLETSRC)
+    old = top_panels(secs)
+    screens = known_screens(secs)
+
+    # tray lists this machine already had
+    merged = {k: [] for k in TRAY_MERGE}
+    for path, lines in secs:
+        if len(path) == 5 and path[0] == "Containments" and path[1] in old and path[2] == "Applets" and path[4] == "General":
+            d = kv(lines)
+            if "hiddenItems" in d or "extraItems" in d:
+                for k in TRAY_MERGE:
+                    merged[k] += [x for x in d.get(k, "").split(",") if x and x not in merged[k]]
+
+    ids = [int(x) for path, _ in secs for i, x in enumerate(path) if i and path[i - 1] in ("Containments", "Applets") and x.isdigit()]
+    counter = iter(range(max(ids, default=0) + 1, 10**9))
+    new_id = lambda: next(counter)
+
+    keep = [(p, l) for p, l in secs if not any(under(p, c) for c in old)]
+    new_views, made = [], []
+    for s in screens:
+        bar, views = build_bar(tpl, applets, new_id, s, merged)
+        keep += bar
+        new_views += views
+        made.append((s, bar[0][0][1]))
+
+    shell = parse(SHELLRC)
+    shell = [(p, l) for p, l in shell if not (len(p) >= 2 and p[0] == "PlasmaViews" and p[1] in {f"Panel {c}" for c in old})]
+    shell += new_views
+
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    bdir = os.path.join(BACKUPS, stamp)
+    os.makedirs(bdir, exist_ok=True)
+    for f in (APPLETSRC, SHELLRC):
+        shutil.copy2(f, bdir)
+
+    subprocess.run(["systemctl", "--user", "stop", "plasma-plasmashell"], check=True)
+    try:
+        for f in (APPLETSRC, SHELLRC):
+            materialize(f)
+        with open(APPLETSRC, "w", encoding="utf-8") as f:
+            f.write(dump(keep))
+        with open(SHELLRC, "w", encoding="utf-8") as f:
+            f.write(dump(shell))
+    finally:
+        subprocess.run(["systemctl", "--user", "start", "plasma-plasmashell"], check=True)
+    print(f"removed top bars {', '.join(old) or '(none)'}; backup in {bdir}")
+    for s, cid in made:
+        print(f"  screen {s}: panel {cid}" + (" (with weather)" if s == 0 else ""))
+
+
+def show():
+    secs = parse(APPLETSRC)
+    for cid, p in panels(secs).items():
+        order = kv(next((l for pa, l in secs if pa == ("Containments", cid, "General")), [])).get("AppletOrder", "")
+        names = [kv(next((l for pa, l in secs if pa == ("Containments", cid, "Applets", a)), [])).get("plugin", "?").split(".")[-1]
+                 for a in order.split(";") if a]
+        loc = {"3": "top", "4": "bottom", "5": "left", "6": "right"}.get(p["location"], p["location"])
+        print(f"panel {cid}: {loc} screen {p['screen']}: {' '.join(names)}")
+
+
+if __name__ == "__main__":
+    cmd = sys.argv[1] if len(sys.argv) > 1 else "show"
+    if cmd == "capture":
+        capture(*sys.argv[2:4]) if len(sys.argv) > 2 else capture()
+    elif cmd == "apply":
+        apply()
+    elif cmd == "show":
+        show()
+    else:
+        sys.exit(__doc__)

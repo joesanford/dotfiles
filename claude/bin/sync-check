@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# Read-only drift report. sync-check [host] also diffs packages with host.
+set -uo pipefail
+. "$(dirname "$(readlink -f "$0")")/_claude-dotfiles-common"
+
+other="${1:-}"
+
+if [ -t 1 ]; then bold=$'\e[1m'; red=$'\e[31m'; yel=$'\e[33m'; grn=$'\e[32m'; off=$'\e[0m'
+else bold=; red=; yel=; grn=; off=; fi
+ok()      { printf '  %s✓%s %s\n' "$grn" "$off" "$*"; }
+warn()    { printf '  %s!%s %s\n' "$yel" "$off" "$*"; }
+bad()     { printf '  %s✗%s %s\n' "$red" "$off" "$*"; }
+section() { printf '\n%s%s%s\n' "$bold" "$*" "$off"; }
+
+section "Repos on $(hostname)"
+[ ${#REPOS[@]} -eq 0 ] && warn "no REPOS in $CLAUDE_DOTFILES_CONFIG"
+for r in "${REPOS[@]}"; do
+  repo="$HOME/$r"
+  if [ ! -d "$repo/.git" ]; then bad "$r: not cloned"; continue; fi
+  git -C "$repo" fetch -q 2>/dev/null || warn "$r: fetch failed"
+  if ab=$(git -C "$repo" rev-list --left-right --count '@{u}...HEAD' 2>/dev/null); then
+    read -r behind ahead <<<"$ab"
+    if [ "$behind" -gt 0 ]; then bad "$r: $behind commit(s) behind"; else ok "$r: up to date"; fi
+    [ "$ahead" -gt 0 ] && warn "$r: $ahead commit(s) not pushed"
+  else
+    warn "$r: no upstream branch"
+  fi
+  dirty=$(git -C "$repo" status --porcelain | wc -l)
+  if [ "$dirty" -gt 0 ]; then warn "$r: $dirty uncommitted file(s)"; else ok "$r: clean"; fi
+  stashes=$(git -C "$repo" stash list | wc -l)
+  [ "$stashes" -gt 0 ] && warn "$r: $stashes stash(es)"
+done
+
+for fn in $(declare -F | awk '{print $3}' | grep '^check_'); do
+  section "${fn#check_}"
+  "$fn"
+done
+
+if [ -n "$other" ]; then
+  section "Packages vs $other"
+  if [ -z "$PACKAGES_CMD" ]; then
+    bad "no PACKAGES_CMD and no package manager detected"
+  elif ! theirs=$(ssh -o BatchMode=yes -o ConnectTimeout=6 "$other" "$PACKAGES_CMD" 2>/dev/null | sort) || [ -z "$theirs" ]; then
+    bad "couldn't reach $other"
+  else
+    mine=$(eval "$PACKAGES_CMD" | sort)
+    only_here=$(comm -23 <(echo "$mine") <(echo "$theirs"))
+    only_there=$(comm -13 <(echo "$mine") <(echo "$theirs"))
+    echo "  only on $(hostname) ($(echo "$only_here" | grep -c .)): $(echo $only_here)"
+    echo "  only on $other ($(echo "$only_there" | grep -c .)): $(echo $only_there)"
+  fi
+fi
+echo

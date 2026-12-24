@@ -17,7 +17,11 @@ Flag these in diffs and ask which machine wins:
 
 - `kwinrc` `[Xwayland] Scale`: tau-ceti 1, pollux 1.7.
 - `kwinrc` `[Tiling][…][<monitor UUID>]`: per-monitor layouts.
-- `plasma-org.kde.plasma.desktop-appletsrc`: panels tied to screen numbers.
+- Panels: not shared as files any more (they're tied to screen numbers).
+  `kde/topbar.ini` is the one top-bar template; `kde-topbars apply` builds
+  it on every screen (weather on the primary only), `kde-topbars capture`
+  saves the current primary bar as the new template. Each machine's
+  `plasma-org.kde.plasma.desktop-appletsrc` and `plasmashellrc` are local.
 - `kwinrc` `[NightColor]`: toggled around a KWin bug.
 
 Possible fix (not done): shared KDE defaults via `XDG_CONFIG_DIRS`, local
@@ -31,8 +35,8 @@ machine pulls (apps restart; `plasmashell --replace` for panels).
 ## Tools
 
 - `sync-check [host]`, `claude-autosync` (hooks): from
-  `~/workspace/claude/dotfiles` (public). Config:
-  `dotfiles/claude-dotfiles/config`, linked to
+  `dotfiles/claude/bin/` (`claude/install.sh` links them and adds the
+  hooks). Config: `dotfiles/claude/config`, linked to
   `~/.config/claude-dotfiles/config`.
 - `wow-sync`: pulls WoW: Forever `Interface`, `WTF`, `Fonts` and WowUp's
   addon list from tau-ceti, then restores this machine's graphics cvars from

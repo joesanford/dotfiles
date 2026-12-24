@@ -1,0 +1,22 @@
+# Sourced by bin/ scripts. Lives at ~/.config/claude-dotfiles/config.
+
+PROFILE_DIR="$HOME/workspace/dotfiles/claude"
+
+# Relative to $HOME, same on every machine.
+REPOS=(
+  workspace/dotfiles
+)
+
+# SSH names, synced hourly when online.
+HOSTS=(
+)
+
+INTERVAL=3600
+
+# Auto-detected if empty.
+PACKAGES_CMD=""
+
+# Any check_* function runs in sync-check. Report with ok/warn/bad.
+# check_links() {
+#   for f in ~/.zshrc; do [ -L "$f" ] || bad "$f is not a symlink"; done
+# }

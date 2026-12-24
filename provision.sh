@@ -20,10 +20,8 @@ config_dotfiles=(
 # kde/<name>, but each targets $HOME/.config/<name> directly (not nested).
 kde_dotfiles=(
 	'kdeglobals'
-	'plasma-org.kde.plasma.desktop-appletsrc'
 	'kwinrc'
 	'plasmarc'
-	'plasmashellrc'
 	'plasmaparc'
 	'plasmanotifyrc'
 	'kglobalshortcutsrc'
@@ -35,7 +33,6 @@ kde_dotfiles=(
 
 # Extend config_dotfiles for yay, which lives in its own subdir like kitty.
 config_dotfiles+=('yay/config.json')
-config_dotfiles+=('claude-dotfiles/config')
 
 # Files that live under ~/.local/share/<path>.
 local_share_dotfiles=(
@@ -96,6 +93,7 @@ local_bin_dotfiles=(
 	'wow-sync'
 	'wake'
 	'kick'
+	'kde-topbars'
 	'tts'
 	'claude-speak'
 )
@@ -356,6 +354,4 @@ jq '.hooks |= ((. // {}) | reduce ("Stop", "PreToolUse") as $e (.;
 		+ [{hooks: [{type: "command", command: "~/.local/bin/claude-speak 2>/dev/null || true", timeout: 10}]}])))' \
 	"$s" >"$s.tmp" && mv "$s.tmp" "$s"
 
-kit="$HOME/workspace/claude/dotfiles"
-[ -d "$kit" ] || git clone git@github.com:joesanford/claude-dotfiles.git "$kit"
-"$kit/install.sh"
+"$dir/claude/install.sh"  # links claude/config, adds hooks

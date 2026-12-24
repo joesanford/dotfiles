@@ -21,18 +21,29 @@ every session. Detail goes in the on-demand files.
 
 ## Set up a machine
 
-This is my filled-in profile for
-[claude-dotfiles](https://github.com/joesanford/claude-dotfiles), which
-supplies the installer, hooks and `sync-check`. `provision.sh` clones it and
-runs its `install.sh`. To do only this part:
+This folder is both the profile and the kit that loads it. `provision.sh`
+runs `install.sh`, or run it alone:
 
 ```sh
-git clone git@github.com:joesanford/claude-dotfiles.git ~/workspace/claude/dotfiles
-mkdir -p ~/.config/claude-dotfiles && ln -sfn ~/workspace/dotfiles/claude-dotfiles/config ~/.config/claude-dotfiles/config
-~/workspace/claude/dotfiles/install.sh
+~/workspace/dotfiles/claude/install.sh
 ```
 
-After that, the hooks keep both repos pulled on every machine.
+It:
+
+- links `config` to `~/.config/claude-dotfiles/config` (`config.example` is
+  the blank version);
+- makes `~/.claude/CLAUDE.md` import `CLAUDE.md` here;
+- links `bin/claude-autosync` and `bin/sync-check` into `~/.local/bin`;
+- adds two hooks to `~/.claude/settings.json`: **SessionStart** pulls
+  `REPOS` here; **UserPromptSubmit**, once a session is `INTERVAL` (1h) past
+  its last check, pulls here and over SSH on every online machine in
+  `HOSTS`. Fast-forward only; uncommitted changes are never touched. Silent
+  unless something changed or a pull failed.
+
+`sync-check [host]`: read-only report of repo state, the `check_*` functions
+in `config`, and package differences with another machine.
+
+`templates/profile/` is a blank profile, for starting someone else's.
 
 ## Phone (aldebaran)
 

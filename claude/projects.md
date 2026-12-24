@@ -11,7 +11,7 @@ is the map.
 | caddy | `caddy` | The Bluehost server's Caddy config | pollux |
 | tally-light | `tally-light` | Stream tally light (poller runs on antares) | pollux |
 | dotfiles | `dotfiles` (private) | zsh/tmux/vim/kitty/KDE configs, provisioning, sync scripts, and this Claude baseline in `claude/` | all |
-| claude-dotfiles | `claude-dotfiles` (public) | Shareable kit behind `claude/`: profile templates, installer, `claude-autosync` hooks, `sync-check` | all |
+| claude-dotfiles | in `dotfiles/claude/` | Kit alongside the profile: profile templates, installer, `claude-autosync` hooks, `sync-check` | all |
 | cv | `cv` | LaTeX resume (moderncv) | pollux |
 | NES Ice Hockey lineup lab | `nes-ice-hockey-sim` | Which skater sizes win, from the real ROM in an emulator (Python, 6502). Report published as an artifact | tau-ceti |
 | NES Golf RL | `nes-golf` | PPO agent learning NES Golf. Paused 2026-09-27 | tau-ceti |

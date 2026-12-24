@@ -2,7 +2,6 @@ PROFILE_DIR="$HOME/workspace/dotfiles/claude"
 
 REPOS=(
   workspace/dotfiles
-  workspace/claude/dotfiles
 )
 
 HOSTS=(
