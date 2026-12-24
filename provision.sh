@@ -12,6 +12,7 @@ dotfiles=(
 config_dotfiles=(
 	'kitty/kitty.conf'
 	'kitty/colors.conf'
+	'kitty/font-size.py'
 	'btop/btop.conf'
 	'btop/themes/kitty.theme'
 )
