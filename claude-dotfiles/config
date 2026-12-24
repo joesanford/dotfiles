@@ -1,0 +1,49 @@
+PROFILE_DIR="$HOME/workspace/dotfiles/claude"
+
+REPOS=(
+  workspace/dotfiles
+  workspace/claude/dotfiles
+)
+
+HOSTS=(
+  tau-ceti
+  pollux.local
+)
+
+INTERVAL=3600
+
+check_links() {
+  local dot="$HOME/workspace/dotfiles" prov="$HOME/workspace/dotfiles/provision.sh"
+  local broken=0 total=0 f missing
+  array() {
+    awk -v n="$1" '
+      $0 ~ "^"n"\\+?=\\(" { on=1; sub(/^[^(]*\(/, "") }
+      on { line=$0; sub(/#.*/, "", line)
+           if (line ~ /\)/) { sub(/\).*/, "", line); done=1 }
+           while (match(line, /'\''[^'\'']*'\''/)) {
+             print substr(line, RSTART+1, RLENGTH-2); line=substr(line, RSTART+RLENGTH) }
+           if (done) { on=0; done=0 } }' "$prov"
+  }
+  one() {
+    total=$((total+1))
+    [ -L "$2" ] && [ "$(readlink -f "$2")" = "$(readlink -f "$dot/$1")" ] && return
+    broken=$((broken+1))
+    if [ -L "$2" ]; then bad "${2/#$HOME/~} points elsewhere"
+    elif [ -e "$2" ]; then bad "${2/#$HOME/~} is a real file, not linked"
+    else bad "${2/#$HOME/~} missing"; fi
+  }
+  for f in $(array dotfiles);             do one "$f" "$HOME/$f"; done
+  for f in $(array config_dotfiles);      do one "$f" "$HOME/.config/$f"; done
+  for f in $(array kde_dotfiles);         do one "kde/$f" "$HOME/.config/$f"; done
+  for f in $(array local_share_dotfiles); do one "local-share/$f" "$HOME/.local/share/$f"; done
+  for f in $(array misc_dotfiles);        do one "misc/$f" "$HOME/.config/$f"; done
+  for f in $(array config_dir_dotfiles);  do one "$f" "$HOME/.config/$f"; done
+  for f in $(array plasmoid_dotfiles);    do one "plasmoids/$f" "$HOME/.local/share/plasma/plasmoids/$f"; done
+  for f in $(array local_bin_dotfiles);   do one "bin/$f" "$HOME/.local/bin/$f"; done
+  for f in $(array systemd_user_units);   do one "systemd/$f" "$HOME/.config/systemd/user/$f"; done
+  [ "$broken" -eq 0 ] && ok "all $total links in place" || warn "$broken of $total not linked; rerun provision.sh"
+
+  missing=$(comm -23 <( { array pacman_packages; array pacman_gui_packages; array aur_packages; } | sort -u) \
+                     <(pacman -Qq | sort -u))
+  [ -z "$missing" ] && ok "all provision.sh packages installed" || bad "not installed: $(echo $missing)"
+}

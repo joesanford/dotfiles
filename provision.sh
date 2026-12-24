@@ -11,6 +11,8 @@ dotfiles=(
 config_dotfiles=(
 	'kitty/kitty.conf'
 	'kitty/colors.conf'
+	'btop/btop.conf'
+	'btop/themes/kitty.theme'
 )
 
 # KDE Plasma settings (look/theme, panels, shortcuts). Source lives under
@@ -32,6 +34,7 @@ kde_dotfiles=(
 
 # Extend config_dotfiles for yay, which lives in its own subdir like kitty.
 config_dotfiles+=('yay/config.json')
+config_dotfiles+=('claude-dotfiles/config')
 
 # Files that live under ~/.local/share/<path>.
 local_share_dotfiles=(
@@ -71,6 +74,10 @@ plasmoid_dotfiles=(
 # $HOME/.local/bin/<name>.
 local_bin_dotfiles=(
 	'tray-hide-new'
+	'wow-sync'
+	'wake'
+	'tts'
+	'claude-speak'
 )
 
 # systemd user units. Source lives under systemd/<name>, symlinked to
@@ -83,6 +90,7 @@ systemd_user_units=(
 aur_packages=(
 	'plasma6-applets-panel-colorizer'
 	'bluebubbles-bin'
+	'piper-tts-git'
 )
 
 # System-wide files that aren't owned by any package, so they get installed
@@ -128,6 +136,8 @@ pacman_packages=(
 	# Needed by bin/tray-hide-new
 	'python-dbus'
 	'python-gobject'
+	# Claude voice (bin/claude-speak)
+	'espeak-ng'
 )
 
 # GUI apps available in the official repos
@@ -273,3 +283,22 @@ done
 # Enable user units now that their dependencies are installed
 systemctl --user daemon-reload
 systemctl --user enable --now "${systemd_user_units[@]}"
+
+# Claude voice: Piper model and hooks
+piper="$HOME/.local/share/piper/en_US-amy-medium.onnx"
+if [ ! -f "$piper" ]; then
+	mkdir -p "$(dirname "$piper")"
+	u=https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/amy/medium/en_US-amy-medium.onnx
+	curl -fL -o "$piper" "$u" && curl -fL -o "$piper.json" "$u.json"
+fi
+s="$HOME/.claude/settings.json"
+mkdir -p "$(dirname "$s")"
+[ -f "$s" ] || echo '{}' >"$s"
+jq '.hooks |= ((. // {}) | reduce ("Stop", "PreToolUse") as $e (.;
+	.[$e] = (((.[$e] // []) | map(select(any(.hooks[]; .command | test("claude-speak|speak-reply")) | not)))
+		+ [{hooks: [{type: "command", command: "~/.local/bin/claude-speak 2>/dev/null || true", timeout: 10}]}])))' \
+	"$s" >"$s.tmp" && mv "$s.tmp" "$s"
+
+kit="$HOME/workspace/claude/dotfiles"
+[ -d "$kit" ] || git clone git@github.com:joesanford/claude-dotfiles.git "$kit"
+"$kit/install.sh"

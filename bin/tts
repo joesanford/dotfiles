@@ -1,0 +1,13 @@
+#!/bin/sh
+D=~/.cache/claude-tts
+mkdir -p $D
+sig() { [ -f $D/pids ] && while read -r p; do kill -"$1" -"$p" 2>/dev/null; done < $D/pids; }
+stop() { echo $(( $(cat $D/gen 2>/dev/null || echo 0) + 1 )) > $D/gen; sig TERM; sig CONT; : > $D/pids; }
+case "$1" in
+  stop)   stop ;;
+  pause)  sig STOP ;;
+  resume) sig CONT ;;
+  mute)   touch ~/.claude/tts-muted; stop ;;
+  unmute) rm -f ~/.claude/tts-muted ;;
+  *) echo "tts stop|pause|resume|mute|unmute" ;;
+esac

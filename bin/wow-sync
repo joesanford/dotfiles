@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# Pull WoW addons/settings from tau-ceti, keep this machine's graphics. /reload on tau-ceti first.
+set -euo pipefail
+if [ "$(hostname)" = tau-ceti ]; then echo "tau-ceti is the source; run this on the other machine." >&2; exit 1; fi
+graphics="$HOME/.config/wow-sync/$(hostname)-graphics.txt"
+W="Games/battlenet/drive_c/Program Files (x86)/World of Warcraft/_forever_"
+
+if pgrep -f '^C:.*Wow\.exe' >/dev/null; then echo "WoW is running here; quit it first." >&2; exit 1; fi
+if ssh tau-ceti "pgrep -f '^C:.*Wow\.exe'" >/dev/null; then
+  echo "Note: WoW is still running on tau-ceti, so only what it saved at the last logout or /reload comes across."
+fi
+
+# WowUp overwrites addons.json on exit.
+wowup_was_open=
+if pgrep -x wowup-cf >/dev/null; then
+  wowup_was_open=1
+  pkill -f '^/home/joe/Applications/WowUp' || true
+  pkill -x wowup-cf || true
+  sleep 2
+  pkill -9 -x wowup-cf || true
+fi
+
+for d in Interface WTF Fonts; do
+  rsync -as --delete "tau-ceti:$W/$d/" "$HOME/$W/$d/"
+done
+rsync -as tau-ceti:.config/WowUpCf/addons.json ~/.config/WowUpCf/addons.json
+
+[ -f "$graphics" ] && python3 - "$HOME/$W/WTF/Config.wtf" "$graphics" <<'PY'
+import re, sys
+config, graphics = sys.argv[1:]
+mine = {}
+for line in open(graphics):
+    if line.strip() and not line.startswith('#'):
+        k, v = line.rstrip('\n').split('\t')
+        mine[k] = None if v == '-' else v
+raw = open(config, 'rb').read().decode('utf-8', 'replace')
+nl = '\r\n' if '\r\n' in raw else '\n'
+out, seen = [], set()
+for line in raw.split(nl):
+    m = re.match(r'SET (\S+) "', line)
+    if m and m[1] in mine:
+        seen.add(m[1])
+        if mine[m[1]] is not None:
+            out.append(f'SET {m[1]} "{mine[m[1]]}"')
+        continue
+    out.append(line)
+extra = [f'SET {k} "{v}"' for k, v in mine.items() if k not in seen and v is not None]
+if out and out[-1] == '':
+    out = out[:-1] + extra + ['']
+else:
+    out += extra
+open(config, 'w', encoding='utf-8', newline='').write(nl.join(out))
+PY
+
+echo "Copied $(ls "$HOME/$W/Interface/AddOns" | wc -l) addon folders and settings from tau-ceti, with this machine's graphics settings kept."
+if [ -n "$wowup_was_open" ]; then
+  setsid nohup ~/Applications/WowUp-CF.AppImage --no-sandbox >/dev/null 2>&1 </dev/null &
+fi
