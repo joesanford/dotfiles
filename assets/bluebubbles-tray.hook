@@ -1,0 +1,10 @@
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Type = Package
+Target = bluebubbles-bin
+
+[Action]
+Description = Using white BlueBubbles tray icon
+When = PostTransaction
+Exec = /usr/bin/install -m644 /usr/share/pixmaps/bluebubbles-tray.png /usr/lib/bluebubbles/data/flutter_assets/assets/icon/icon.png

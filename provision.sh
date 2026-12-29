@@ -14,6 +14,7 @@ config_dotfiles=(
 	'kitty/colors.conf'
 	'kitty/font-size.py'
 	'btop/btop.conf'
+	'arch-update/arch-update.conf'
 	'btop/themes/kitty.theme'
 )
 
@@ -119,6 +120,12 @@ aur_packages=(
 # Format: "source relative to this repo:destination path".
 system_files=(
 	'assets/archlinux-logo-white.svg:/usr/share/pixmaps/archlinux-logo-white.svg'
+	# White BlueBubbles tray icon; the hook reapplies it on package updates
+	'assets/bluebubbles-tray.png:/usr/share/pixmaps/bluebubbles-tray.png'
+	'assets/bluebubbles-tray.hook:/etc/pacman.d/hooks/bluebubbles-tray.hook'
+	# White 1Password tray icons, patched into its app.asar; hook reapplies
+	'assets/1password-tray-grey.py:/usr/local/lib/1password-tray-grey.py'
+	'assets/1password-tray-grey.hook:/etc/pacman.d/hooks/1password-tray-grey.hook'
 )
 
 # Base CLI tools - always want these on any machine
@@ -157,6 +164,11 @@ pacman_packages=(
 	'python-gobject'
 	# Claude voice (bin/claude-speak)
 	'espeak-ng'
+	# Needed by bin/kick
+	'streamlink'
+	'mpv'
+	# Needed by the 1Password tray icon hook
+	'python-pillow'
 )
 
 # GUI apps available in the official repos
@@ -335,6 +347,8 @@ for system_file in "${system_files[@]}"; do
 	dest="${system_file#*:}"
 	sudo install -Dm644 "$dir/$src" "$dest"
 done
+[[ -f /opt/1Password/resources/app.asar ]] && sudo python3 /usr/local/lib/1password-tray-grey.py
+[[ -d /usr/lib/bluebubbles ]] && sudo install -m644 /usr/share/pixmaps/bluebubbles-tray.png /usr/lib/bluebubbles/data/flutter_assets/assets/icon/icon.png
 
 # Enable user units now that their dependencies are installed
 systemctl --user daemon-reload
